@@ -9,29 +9,39 @@ what the shim touches and how to control it.
 On `import fast_axolotl`, if the Rust extension loaded successfully,
 `install()` is called automatically. The shim:
 
-1. Creates virtual modules in `sys.modules` so subsequent
-   `import axolotl.utils...` calls resolve to fast-axolotl's wrappers.
-2. Binds the Rust functions onto those modules.
-3. Leaves a `__fast_axolotl_shimmed__` attribute on each so the install
-   path is idempotent.
+1. Registers three leaf modules in `sys.modules` (`axolotl.rust_ext.axolotl_ext`,
+   `axolotl.utils.data.rust_streaming` and `axolotl.utils.data.rust_wrapper`)
+   and binds the Rust functions onto them.
+2. Installs an import hook that adds the `fast_*` functions to
+   `axolotl.utils.data` and `axolotl.utils.collators` right after the real
+   axolotl loads them (or at once, if they are already loaded).
 
-This means existing Axolotl code that calls `from axolotl.utils.data import
-fast_parallel_hash_rows` keeps working without changes.
+The shim never creates `axolotl`, `axolotl.utils` or `axolotl.rust_ext` itself,
+so it cannot hide an installed axolotl. Existing Axolotl code that calls
+`from axolotl.utils.data import fast_parallel_hash_rows` keeps working without
+changes.
 
 ## What gets shimmed
 
-The shim installs the following entries (taken straight from
-`src/fast_axolotl/__init__.py`):
+Registered by the shim (created in `sys.modules`):
 
 | Module | Symbol(s) installed | Backed by |
 |---|---|---|
-| `axolotl.rust_ext` | sub-package marker | - |
 | `axolotl.rust_ext.axolotl_ext` | the Rust extension itself | `_rust_ext` |
-| `axolotl.utils` | sub-package marker | - |
+| `axolotl.utils.data.rust_streaming` | `streaming_dataset_reader`, `RUST_EXTENSION_AVAILABLE` | the streaming reader |
+| `axolotl.utils.data.rust_wrapper` | `RustStreamingDataset`, `create_rust_streaming_dataset` and other wrapper helpers | streaming helpers |
+
+Patched when the real axolotl loads them (the shim adds attributes, it does
+not create the modules):
+
+| Module | Symbol(s) added | Backed by |
+|---|---|---|
 | `axolotl.utils.data` | `fast_parallel_hash_rows`, `fast_deduplicate_indices` | `parallel_hash_rows`, `deduplicate_indices` |
-| `axolotl.utils.data.rust_streaming` | `streaming_dataset_reader`, `RustStreamingDataset`, `create_rust_streaming_dataset`, `RUST_EXTENSION_AVAILABLE` | the streaming reader |
-| `axolotl.utils.data.rust_wrapper` | wrapper helpers | streaming helpers |
 | `axolotl.utils.collators` | `fast_pad_sequences`, `fast_create_padding_mask` | `pad_sequences`, `create_padding_mask` |
+
+Without axolotl installed, the registered modules can be reached with
+`from ... import`, but a plain dotted `import axolotl.utils.data.rust_streaming`
+needs the real axolotl, because Python imports the parent packages first.
 
 ## Controlling the shim
 
@@ -40,7 +50,7 @@ import fast_axolotl
 
 fast_axolotl.is_available()   # True if the Rust extension loaded
 fast_axolotl.install()        # idempotent: returns True if it installed, False otherwise
-fast_axolotl.uninstall()      # removes shim entries from sys.modules
+fast_axolotl.uninstall()      # removes the registered modules and the import hook
 ```
 
 Auto-install happens at the very bottom of `__init__.py`:
@@ -57,17 +67,17 @@ the first time.
 
 ## Import order
 
-The shim only takes effect if `fast_axolotl` is imported **before** the
-Axolotl modules it patches. Once a real `axolotl.utils.data` has been
-loaded into `sys.modules`, the shim will not override it.
+The order does not matter. If `fast_axolotl` is imported first, the import
+hook adds the `fast_*` functions when axolotl loads `axolotl.utils.data` and
+`axolotl.utils.collators`. If `axolotl` is imported first, they are added to the
+already loaded modules.
 
 ```python
-import fast_axolotl   # first
-import axolotl        # then
+import fast_axolotl   # either order works
+import axolotl
 ```
 
-If you must import `axolotl` first, call `fast_axolotl.install()`
-explicitly afterward - it will overwrite the entries.
+The shim never replaces a real axolotl module.
 
 ## Checking that the shim is active
 

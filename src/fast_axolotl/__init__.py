@@ -25,6 +25,8 @@ import axolotl
 ```
 """
 
+import importlib.abc
+import importlib.util
 import logging
 import sys
 from importlib.metadata import PackageNotFoundError, version as _distribution_version
@@ -505,20 +507,92 @@ def install() -> bool:
         return False
 
 
+# Attributes added to modules of the real axolotl package, keyed by module name.
+# These modules are never created here: if axolotl is not imported yet, the
+# attributes are added when the real module loads (see _PostImportPatcher).
+def _acceleration_patches() -> Dict[str, Dict[str, Any]]:
+    return {
+        "axolotl.utils.data": {
+            "fast_parallel_hash_rows": parallel_hash_rows,
+            "fast_deduplicate_indices": deduplicate_indices,
+        },
+        "axolotl.utils.collators": {
+            "fast_pad_sequences": pad_sequences,
+            "fast_create_padding_mask": create_padding_mask,
+        },
+    }
+
+
+class _PostImportPatcher(importlib.abc.MetaPathFinder):
+    """Adds attributes to a real axolotl module right after it is imported.
+
+    Creating empty placeholder modules for "axolotl" and its sub-packages would
+    hide the installed package (a later ``import axolotl`` would get the
+    placeholder, and ``import axolotl.cli`` would fail). This hook leaves the
+    import to the normal finders and only patches the module once it has loaded.
+    """
+
+    def __init__(self, patches: Dict[str, Dict[str, Any]]):
+        self._patches = patches
+        self._busy: set = set()
+
+    def find_spec(self, fullname, path, target=None):
+        if fullname not in self._patches or fullname in self._busy:
+            return None
+        self._busy.add(fullname)
+        try:
+            spec = importlib.util.find_spec(fullname)
+        except (ImportError, ValueError):
+            return None
+        finally:
+            self._busy.discard(fullname)
+        if spec is None or spec.loader is None:
+            return None
+
+        loader = spec.loader
+        original_exec_module = getattr(loader, "exec_module", None)
+        if original_exec_module is None:
+            return None
+        attributes = self._patches[fullname]
+
+        def exec_module(module):
+            original_exec_module(module)
+            for name, value in attributes.items():
+                setattr(module, name, value)
+
+        loader.exec_module = exec_module
+        return spec
+
+
+_PATCHER: Optional[_PostImportPatcher] = None
+
+
+def _install_acceleration_patches():
+    """Add the fast functions to axolotl.utils.data and axolotl.utils.collators.
+
+    Modules that are already imported are patched now; the others are patched
+    when axolotl loads them. No placeholder modules are created.
+    """
+    global _PATCHER
+
+    patches = _acceleration_patches()
+    for mod_name, attributes in patches.items():
+        module = sys.modules.get(mod_name)
+        if module is not None:
+            for name, value in attributes.items():
+                setattr(module, name, value)
+
+    if _PATCHER is None:
+        _PATCHER = _PostImportPatcher(patches)
+        sys.meta_path.insert(0, _PATCHER)
+
+
 def _install_rust_ext_shim():
     """Install shim for axolotl.rust_ext module."""
     import types
 
-    if "axolotl" not in sys.modules:
-        axolotl_mod = types.ModuleType("axolotl")
-        sys.modules["axolotl"] = axolotl_mod
-    else:
-        axolotl_mod = sys.modules["axolotl"]
-
-    if "axolotl.rust_ext" not in sys.modules:
-        rust_ext_mod = types.ModuleType("axolotl.rust_ext")
-        sys.modules["axolotl.rust_ext"] = rust_ext_mod
-
+    # Only the leaf module is registered. Its parents are left to the real
+    # axolotl package (or to a ModuleNotFoundError when it is not installed).
     if "axolotl.rust_ext.axolotl_ext" not in sys.modules:
         axolotl_ext_mod = types.ModuleType("axolotl.rust_ext.axolotl_ext")
         axolotl_ext_mod.streaming_dataset_reader = _rust_streaming_reader
@@ -528,14 +602,6 @@ def _install_rust_ext_shim():
 def _install_rust_streaming_shim():
     """Install shim for axolotl.utils.data.rust_streaming module."""
     import types
-
-    if "axolotl.utils" not in sys.modules:
-        utils_mod = types.ModuleType("axolotl.utils")
-        sys.modules["axolotl.utils"] = utils_mod
-
-    if "axolotl.utils.data" not in sys.modules:
-        data_mod = types.ModuleType("axolotl.utils.data")
-        sys.modules["axolotl.utils.data"] = data_mod
 
     if "axolotl.utils.data.rust_streaming" not in sys.modules:
         rust_streaming_mod = types.ModuleType("axolotl.utils.data.rust_streaming")
@@ -549,10 +615,6 @@ def _install_rust_wrapper_shim():
     """Install shim for axolotl.utils.data.rust_wrapper module."""
     import types
 
-    if "axolotl.utils.data" not in sys.modules:
-        data_mod = types.ModuleType("axolotl.utils.data")
-        sys.modules["axolotl.utils.data"] = data_mod
-
     if "axolotl.utils.data.rust_wrapper" not in sys.modules:
         rust_wrapper_mod = types.ModuleType("axolotl.utils.data.rust_wrapper")
         rust_wrapper_mod.is_rust_streaming_available = is_available
@@ -565,38 +627,12 @@ def _install_rust_wrapper_shim():
 
 def _install_data_utils_shim():
     """Install acceleration for axolotl.utils.data.utils (parallel hashing)."""
-    import types
-
-    if "axolotl.utils.data" not in sys.modules:
-        data_mod = types.ModuleType("axolotl.utils.data")
-        sys.modules["axolotl.utils.data"] = data_mod
-    else:
-        data_mod = sys.modules["axolotl.utils.data"]
-
-    # Add fast deduplication functions to data module
-    data_mod.fast_parallel_hash_rows = parallel_hash_rows
-    data_mod.fast_deduplicate_indices = deduplicate_indices
+    _install_acceleration_patches()
 
 
 def _install_collators_shim():
     """Install acceleration for axolotl.utils.collators (batch padding)."""
-    import types
-
-    if "axolotl.utils" not in sys.modules:
-        utils_mod = types.ModuleType("axolotl.utils")
-        sys.modules["axolotl.utils"] = utils_mod
-    else:
-        utils_mod = sys.modules["axolotl.utils"]
-
-    if "axolotl.utils.collators" not in sys.modules:
-        collators_mod = types.ModuleType("axolotl.utils.collators")
-        sys.modules["axolotl.utils.collators"] = collators_mod
-    else:
-        collators_mod = sys.modules["axolotl.utils.collators"]
-
-    # Add fast padding functions
-    collators_mod.fast_pad_sequences = pad_sequences
-    collators_mod.fast_create_padding_mask = create_padding_mask
+    _install_acceleration_patches()
 
 
 def uninstall() -> bool:
@@ -620,6 +656,12 @@ def uninstall() -> bool:
     for mod_name in modules_to_remove:
         if mod_name in sys.modules:
             del sys.modules[mod_name]
+
+    global _PATCHER
+    if _PATCHER is not None:
+        if _PATCHER in sys.meta_path:
+            sys.meta_path.remove(_PATCHER)
+        _PATCHER = None
 
     _SHIM_INSTALLED = False
     LOG.info("Fast-axolotl shim uninstalled")

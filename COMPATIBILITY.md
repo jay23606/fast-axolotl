@@ -1,18 +1,18 @@
 # fast-axolotl Compatibility Report
 
-Generated: 2026-01-06 16:35:51
+Generated: 2026-12-22 01:38:32
 
 ## Environment
 
 | Property | Value |
 |----------|-------|
 | Platform | Darwin |
-| Platform Version | 25.1.0 |
+| Platform Version | 27.0.0 |
 | Architecture | arm64 |
-| Python Version | 3.10.5 |
+| Python Version | 3.13.7 |
 | fast-axolotl Version | 0.2.0 (rust: 0.2.0) |
 | Rust Extension | Available |
-| axolotl Version | Unknown |
+| axolotl Version | Not Installed |
 
 ## Summary
 
@@ -52,7 +52,7 @@ Version: 0.2.0 (rust: 0.2.0)
 
 **Details**:
 ```
-Shimmed 8 modules
+Shimmed 3 modules
 ```
 
 ### ✅ Format Detection
@@ -63,7 +63,7 @@ Shimmed 8 modules
 
 **Details**:
 ```
-Tested 5 formats, 20 formats supported
+Tested 5 formats, 23 formats supported
 ```
 
 ### ✅ Streaming Data Loading

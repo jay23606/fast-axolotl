@@ -276,6 +276,156 @@ class TestShim:
             assert "axolotl.utils.data.rust_streaming" in sys.modules
             assert "axolotl.utils.data.rust_wrapper" in sys.modules
 
+    def test_shim_does_not_hide_the_real_axolotl_package(self, tmp_path):
+        """import fast_axolotl before axolotl must still load the installed axolotl."""
+        import subprocess
+        import sys
+        import textwrap
+
+        import fast_axolotl
+
+        if not fast_axolotl.is_available():
+            pytest.skip("Rust extension not available")
+
+        # a stand-in for the installed axolotl package
+        for rel, text in {
+            "axolotl/__init__.py": "REAL = True\n",
+            "axolotl/cli.py": "REAL_CLI = True\n",
+            "axolotl/utils/__init__.py": "",
+            "axolotl/utils/data/__init__.py": "REAL_DATA = True\n",
+            "axolotl/utils/collators/__init__.py": "REAL_COLLATORS = True\n",
+        }.items():
+            path = tmp_path / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        script = textwrap.dedent(
+            """
+            import sys
+            import fast_axolotl
+
+            # nothing has been imported from axolotl yet, so nothing may be faked
+            assert "axolotl" not in sys.modules, "placeholder axolotl module"
+            assert "axolotl.utils" not in sys.modules, "placeholder axolotl.utils module"
+
+            import axolotl
+            import axolotl.cli
+            import axolotl.utils.data
+            import axolotl.utils.collators
+
+            assert axolotl.REAL is True
+            assert axolotl.cli.REAL_CLI is True
+            assert axolotl.utils.data.REAL_DATA is True
+            assert axolotl.utils.collators.REAL_COLLATORS is True
+
+            # the real modules got the fast functions
+            assert axolotl.utils.data.fast_deduplicate_indices is fast_axolotl.deduplicate_indices
+            assert axolotl.utils.data.fast_parallel_hash_rows is fast_axolotl.parallel_hash_rows
+            assert axolotl.utils.collators.fast_pad_sequences is fast_axolotl.pad_sequences
+
+            # and the shimmed modules can still be imported
+            from axolotl.utils.data.rust_streaming import streaming_dataset_reader
+            from axolotl.utils.data.rust_wrapper import RustStreamingDataset
+            assert streaming_dataset_reader is fast_axolotl.streaming_dataset_reader
+            assert RustStreamingDataset is fast_axolotl.RustStreamingDataset
+            """
+        )
+        import os
+
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(
+            [str(tmp_path)] + [p for p in sys.path if p]
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script], env=env, capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+
+    def test_shim_patches_axolotl_that_is_already_imported(self, tmp_path):
+        """Importing axolotl first must work too, and get the fast functions."""
+        import os
+        import subprocess
+        import sys
+        import textwrap
+
+        import fast_axolotl
+
+        if not fast_axolotl.is_available():
+            pytest.skip("Rust extension not available")
+
+        for rel, text in {
+            "axolotl/__init__.py": "",
+            "axolotl/utils/__init__.py": "",
+            "axolotl/utils/data/__init__.py": "",
+            "axolotl/utils/collators/__init__.py": "",
+        }.items():
+            path = tmp_path / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        script = textwrap.dedent(
+            """
+            import axolotl, axolotl.utils.data, axolotl.utils.collators
+            before = (axolotl, axolotl.utils.data, axolotl.utils.collators)
+
+            import fast_axolotl
+
+            assert (axolotl, axolotl.utils.data, axolotl.utils.collators) == before
+            assert hasattr(axolotl.utils.data, "fast_deduplicate_indices")
+            assert hasattr(axolotl.utils.collators, "fast_create_padding_mask")
+            """
+        )
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(
+            [str(tmp_path)] + [p for p in sys.path if p]
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script], env=env, capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+
+    def test_registered_modules_can_be_reached_with_from_import(self):
+        """Without axolotl installed, from-imports of the shimmed modules work."""
+        import subprocess
+        import sys
+        import textwrap
+
+        import fast_axolotl
+
+        if not fast_axolotl.is_available():
+            pytest.skip("Rust extension not available")
+
+        script = textwrap.dedent(
+            """
+            import importlib.util
+            import sys
+
+            import fast_axolotl
+
+            if importlib.util.find_spec("axolotl") is not None:
+                sys.exit(0)  # the real axolotl is installed, nothing to check
+
+            from axolotl.utils.data.rust_streaming import streaming_dataset_reader
+            from axolotl.rust_ext.axolotl_ext import (
+                streaming_dataset_reader as ext_reader,
+            )
+
+            assert streaming_dataset_reader is fast_axolotl.streaming_dataset_reader
+            assert callable(ext_reader)
+
+            try:
+                import axolotl.utils.data.rust_streaming
+            except ModuleNotFoundError as exc:
+                assert exc.name == "axolotl", exc.name
+            else:
+                raise AssertionError("plain dotted import should need the real axolotl")
+            """
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+
     def test_all_exports(self):
         """Test that all expected functions are exported."""
         import fast_axolotl

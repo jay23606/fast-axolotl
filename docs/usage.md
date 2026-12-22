@@ -267,6 +267,8 @@ import fast_axolotl  # First!
 import axolotl       # Then axolotl
 ```
 
+Without axolotl installed, the modules the shim registers (`axolotl.utils.data.rust_streaming`, `axolotl.utils.data.rust_wrapper` and `axolotl.rust_ext.axolotl_ext`) can be reached with `from ... import`. A plain `import axolotl.utils.data.rust_streaming` needs the real axolotl installed and raises `ModuleNotFoundError` otherwise.
+
 ### 2. Large Datasets
 
 For datasets over 1GB, use streaming:

@@ -48,18 +48,31 @@ fast-axolotl is designed to work with axolotl without requiring changes to axolo
 
 ### Shimmed Modules
 
-When fast-axolotl is imported, these modules are created/patched:
+When fast-axolotl is imported, these modules are **registered** (created by the shim):
 
 ```
-axolotl
-axolotl.rust_ext
 axolotl.rust_ext.axolotl_ext
-axolotl.utils
-axolotl.utils.data
 axolotl.utils.data.rust_streaming
 axolotl.utils.data.rust_wrapper
+```
+
+These modules are **patched when axolotl loads them** (the real package provides them, and the shim adds the fast functions to them afterwards):
+
+```
+axolotl.utils.data
 axolotl.utils.collators
 ```
+
+The shim does not create `axolotl`, `axolotl.utils` or `axolotl.rust_ext` itself, so it never hides an installed axolotl.
+
+Without axolotl installed, the registered modules can be reached with `from ... import`:
+
+```python
+from axolotl.utils.data.rust_streaming import streaming_dataset_reader  # works
+import axolotl.utils.data.rust_streaming  # ModuleNotFoundError: No module named 'axolotl'
+```
+
+A plain dotted `import` needs the real axolotl installed, because Python imports the parent packages first. The same applies to `axolotl.rust_ext.axolotl_ext`, since upstream axolotl has no `rust_ext` package.
 
 ### Functions Provided
 

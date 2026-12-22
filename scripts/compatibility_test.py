@@ -93,6 +93,37 @@ def verify_rust_extension() -> TestResult:
         )
 
 
+def _check_patched_axolotl_modules() -> str:
+    """Return a problem description, or "" when there is none.
+
+    When the real axolotl is installed, the shim adds the fast_* functions to
+    axolotl.utils.data and axolotl.utils.collators as they are imported.
+    Without axolotl there is nothing to patch and nothing to check.
+    """
+    import importlib
+    import importlib.util
+
+    try:
+        if importlib.util.find_spec("axolotl") is None:
+            return ""
+    except (ImportError, ValueError):
+        return ""
+
+    expected = {
+        "axolotl.utils.data": "fast_parallel_hash_rows",
+        "axolotl.utils.collators": "fast_pad_sequences",
+    }
+    missing = []
+    for module_name, attribute in expected.items():
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        if not hasattr(module, attribute):
+            missing.append(f"{module_name}.{attribute}")
+    return f"Missing: {', '.join(missing)}" if missing else ""
+
+
 def verify_shim_installation() -> TestResult:
     """Verify that the shim installs correctly into sys.modules."""
     try:
@@ -115,16 +146,13 @@ def verify_shim_installation() -> TestResult:
             # May already be installed
             pass
 
-        # Check expected modules exist in sys.modules
+        # The shim registers only these three leaf modules. It never creates
+        # "axolotl", "axolotl.utils" or "axolotl.utils.data": those come from
+        # the real package, which the shim patches once it has been imported.
         expected_modules = [
-            "axolotl",
-            "axolotl.rust_ext",
             "axolotl.rust_ext.axolotl_ext",
-            "axolotl.utils",
-            "axolotl.utils.data",
             "axolotl.utils.data.rust_streaming",
             "axolotl.utils.data.rust_wrapper",
-            "axolotl.utils.collators",
         ]
 
         missing = [m for m in expected_modules if m not in sys.modules]
@@ -140,6 +168,14 @@ def verify_shim_installation() -> TestResult:
         # Verify shimmed functions are accessible
         rust_streaming = sys.modules.get("axolotl.utils.data.rust_streaming")
         if rust_streaming and hasattr(rust_streaming, "streaming_dataset_reader"):
+            patched = _check_patched_axolotl_modules()
+            if patched:
+                return TestResult(
+                    name="Shim Installation",
+                    passed=False,
+                    message="Real axolotl modules missing the fast_* attributes",
+                    details=patched,
+                )
             return TestResult(
                 name="Shim Installation",
                 passed=True,
