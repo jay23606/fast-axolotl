@@ -1219,3 +1219,32 @@ class TestStreamingRoundTrip:
         path.write_text('{}\n{"id": 1}\n{}\n{}\n')
         with pytest.raises(ValueError, match="no columns"):
             list(rows)
+
+
+class TestBinaryColumns:
+    """Binary and LargeBinary Arrow columns come back as Python bytes (#50)."""
+
+    def test_binary_and_large_binary_columns_return_bytes(self, tmp_path):
+        pa = pytest.importorskip("pyarrow")
+        pq = pytest.importorskip("pyarrow.parquet")
+        from fast_axolotl import streaming_dataset_reader
+
+        table = pa.table(
+            {
+                "small": pa.array([b"\xff\xd8\x00", None, b""], type=pa.binary()),
+                "large": pa.array(
+                    [b"\x89PNG", None, b"\x00\x01"], type=pa.large_binary()
+                ),
+            }
+        )
+        path = tmp_path / "binary.parquet"
+        pq.write_table(table, str(path))
+
+        rows = list(streaming_dataset_reader(str(path), "parquet"))
+
+        assert len(rows) == 3
+        assert rows[0] == {"small": b"\xff\xd8\x00", "large": b"\x89PNG"}
+        assert rows[1] == {"small": None, "large": None}
+        assert rows[2] == {"small": b"", "large": b"\x00\x01"}
+        assert isinstance(rows[0]["small"], bytes)
+        assert isinstance(rows[0]["large"], bytes)
