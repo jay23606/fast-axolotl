@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search [open issues](https://github.com/neul-labs/fast-axolotl/issues) first.
+        Security problems go to [private vulnerability reporting](https://github.com/neul-labs/fast-axolotl/security/advisories/new), not here.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Streaming readers (streaming_dataset_reader, to_iterable_dataset)
+        - Token packing (pack_sequences, concatenate_and_pack)
+        - Hashing / deduplication
+        - Batch padding
+        - Axolotl shim (install / uninstall)
+        - Docs or benchmarks
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the full error or traceback.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest script or command that shows the problem.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: fast-axolotl version (`python -c "import fast_axolotl; print(fast_axolotl.get_version())"`), Python version, OS, and Axolotl / datasets versions if relevant
+    validations:
+      required: true
