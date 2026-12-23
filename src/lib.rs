@@ -1295,6 +1295,41 @@ fn arrow_array_to_py_objects(
                 }
                 Ok(result)
             }
+            DataType::Struct(_) => {
+                let struct_array = array
+                    .as_any()
+                    .downcast_ref::<StructArray>()
+                    .ok_or_else(|| FastAxolotlError::InvalidFormat {
+                        message: format!("Expected StructArray, got {:?}", array.data_type()),
+                    })?;
+                // Convert each child column once, then zip the columns row by row.
+                let names: Vec<String> = struct_array
+                    .fields()
+                    .iter()
+                    .map(|field| field.name().clone())
+                    .collect();
+                let mut columns: Vec<Vec<PyObject>> = Vec::with_capacity(names.len());
+                for column in struct_array.columns() {
+                    columns.push(arrow_array_to_py_objects(column)?);
+                }
+                let mut result = Vec::with_capacity(struct_array.len());
+                for i in 0..struct_array.len() {
+                    if struct_array.is_null(i) {
+                        result.push(py.None().into_any().into_pyobject(py).unwrap().unbind());
+                    } else {
+                        let dict = PyDict::new(py);
+                        for (name, column) in names.iter().zip(columns.iter()) {
+                            dict.set_item(name.as_str(), column[i].bind(py)).map_err(|e| {
+                                FastAxolotlError::Runtime {
+                                    message: format!("Failed to set dict item: {}", e),
+                                }
+                            })?;
+                        }
+                        result.push(dict.unbind().into_any());
+                    }
+                }
+                Ok(result)
+            }
             _ => {
                 // Fallback for other types - convert to string representation
                 let mut result = Vec::with_capacity(array.len());
