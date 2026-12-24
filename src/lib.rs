@@ -1296,12 +1296,13 @@ fn arrow_array_to_py_objects(
                 Ok(result)
             }
             DataType::Struct(_) => {
-                let struct_array = array
-                    .as_any()
-                    .downcast_ref::<StructArray>()
-                    .ok_or_else(|| FastAxolotlError::InvalidFormat {
-                        message: format!("Expected StructArray, got {:?}", array.data_type()),
-                    })?;
+                let struct_array =
+                    array
+                        .as_any()
+                        .downcast_ref::<StructArray>()
+                        .ok_or_else(|| FastAxolotlError::InvalidFormat {
+                            message: format!("Expected StructArray, got {:?}", array.data_type()),
+                        })?;
                 // Convert each child column once, then zip the columns row by row.
                 let names: Vec<String> = struct_array
                     .fields()
@@ -1319,11 +1320,10 @@ fn arrow_array_to_py_objects(
                     } else {
                         let dict = PyDict::new(py);
                         for (name, column) in names.iter().zip(columns.iter()) {
-                            dict.set_item(name.as_str(), column[i].bind(py)).map_err(|e| {
-                                FastAxolotlError::Runtime {
+                            dict.set_item(name.as_str(), column[i].bind(py))
+                                .map_err(|e| FastAxolotlError::Runtime {
                                     message: format!("Failed to set dict item: {}", e),
-                                }
-                            })?;
+                                })?;
                         }
                         result.push(dict.unbind().into_any());
                     }
