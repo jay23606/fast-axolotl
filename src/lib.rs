@@ -1148,12 +1148,13 @@ fn arrow_array_to_py_objects(
                 Ok(result)
             }
             DataType::Binary => {
-                let binary_array = array
-                    .as_any()
-                    .downcast_ref::<BinaryArray>()
-                    .ok_or_else(|| FastAxolotlError::InvalidFormat {
-                        message: format!("Expected BinaryArray, got {:?}", array.data_type()),
-                    })?;
+                let binary_array =
+                    array
+                        .as_any()
+                        .downcast_ref::<BinaryArray>()
+                        .ok_or_else(|| FastAxolotlError::InvalidFormat {
+                            message: format!("Expected BinaryArray, got {:?}", array.data_type()),
+                        })?;
                 let mut result = Vec::with_capacity(binary_array.len());
                 for i in 0..binary_array.len() {
                     if binary_array.is_null(i) {

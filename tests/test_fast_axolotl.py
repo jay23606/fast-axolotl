@@ -1240,11 +1240,11 @@ class TestBinaryColumns:
         path = tmp_path / "binary.parquet"
         pq.write_table(table, str(path))
 
-        rows = list(streaming_dataset_reader(str(path), "parquet"))
+        batches = list(streaming_dataset_reader(str(path), "parquet"))
+        small = [v for batch in batches for v in batch["small"]]
+        large = [v for batch in batches for v in batch["large"]]
 
-        assert len(rows) == 3
-        assert rows[0] == {"small": b"\xff\xd8\x00", "large": b"\x89PNG"}
-        assert rows[1] == {"small": None, "large": None}
-        assert rows[2] == {"small": b"", "large": b"\x00\x01"}
-        assert isinstance(rows[0]["small"], bytes)
-        assert isinstance(rows[0]["large"], bytes)
+        assert small == [b"\xff\xd8\x00", None, b""]
+        assert large == [b"\x89PNG", None, b"\x00\x01"]
+        assert isinstance(small[0], bytes)
+        assert isinstance(large[0], bytes)
